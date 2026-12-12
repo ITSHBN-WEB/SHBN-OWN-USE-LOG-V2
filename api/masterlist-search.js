@@ -17,7 +17,7 @@ export default async function handler(req, res) {
     }
 
     const rows = await sql`
-      SELECT id, ean, material, description, uom FROM master_list
+      SELECT id, ean, material, description, uom, numerator FROM master_list
       WHERE material ILIKE ${'%' + q + '%'}
       ORDER BY material, ean
       LIMIT 200
