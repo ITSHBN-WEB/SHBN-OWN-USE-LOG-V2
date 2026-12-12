@@ -194,14 +194,23 @@
   foot.appendChild(goBtn);
   panel.appendChild(head); panel.appendChild(bar); panel.appendChild(listBox); panel.appendChild(skipBox); panel.appendChild(statusLine); panel.appendChild(foot);
 
-  var entries = [], rows = [], running = false;
+  var entries = [], rows = [], running = false, finished = false;
   function say(t, bad) { statusLine.textContent = t; statusLine.style.color = bad ? '#b3261e' : '#5f5a76'; }
   function updateCount() {
-    var n = rows.filter(function (r) { return r.cb.checked; }).length;
+    if (finished) {
+      goBtn.textContent = 'Close';
+      goBtn.disabled = false;
+      goBtn.style.opacity = '1';
+      goBtn.style.background = '#1d6b47';
+      allBox.disabled = true; refreshBtn.disabled = true;
+      return;
+    }
+    var open = rows.filter(function (r) { return !r.done; });
+    var n = open.filter(function (r) { return r.cb.checked; }).length;
     goBtn.textContent = 'Push to SAP (' + n + ')';
     goBtn.disabled = running || n === 0;
     goBtn.style.opacity = goBtn.disabled ? '.5' : '1';
-    allBox.checked = rows.length > 0 && n === rows.length;
+    allBox.checked = open.length > 0 && n === open.length;
   }
   function render() {
     listBox.innerHTML = ''; rows = [];
@@ -222,16 +231,18 @@
   }
   function mark(r, ok, msg) { r.st.textContent = (ok ? '✓ ' : '✗ ') + msg; r.st.style.color = ok ? '#1d6b47' : '#b3261e'; }
 
-  allBox.onchange = function () { rows.forEach(function (r) { r.cb.checked = allBox.checked; }); updateCount(); };
+  allBox.onchange = function () { rows.forEach(function (r) { if (!r.done) r.cb.checked = allBox.checked; }); updateCount(); };
 
   async function refresh() {
     say('Loading pending records...');
-    try { entries = await loadPending(); render(); say(entries.length + ' pending record(s).'); }
+    try { entries = await loadPending(); finished = false; render(); say(entries.length + ' pending record(s).'); }
     catch (err) { entries = []; render(); say('Could not load: ' + err.message, true); }
   }
   refreshBtn.onclick = refresh;
 
   goBtn.onclick = async function () {
+    if (finished) { panel.remove(); return; }
+    if (running) return;
     running = true; updateCount();
     skipBox.style.display = 'none'; skipBox.innerHTML = '';
     var chosen = rows.filter(function (r) { return r.cb.checked; });
@@ -240,7 +251,7 @@
       var r = chosen[i], mat = norm(r.e.material);
       r.st.textContent = ''; 
       if (!mat) { mark(r, false, 'No material number'); failed.push(r.e.material + ' - no material number'); continue; }
-      if (seenMat[mat]) { mark(r, true, 'Same material already added'); continue; }
+      if (seenMat[mat]) { mark(r, true, 'Same material already added'); r.done = true; continue; }
       say('(' + (i + 1) + '/' + chosen.length + ') Opening product list...');
       if (!(await openDialog())) {
         mark(r, false, 'Could not open "Select Products" - open the transfer first');
@@ -253,7 +264,7 @@
       try { res = await searchAndTick(r.e); } catch (err) { res = { ok: false, msg: 'Error: ' + err.message }; }
       mark(r, res.ok, res.msg);
       if (!res.ok) { failed.push(r.e.material + ' (' + (r.e.description || '') + ') - ' + res.msg); lastWasTick = false; if (res.msg === 'Dialog closed') stop = true; continue; }
-      seenMat[mat] = 1; okCount++; lastWasTick = true;
+      seenMat[mat] = 1; okCount++; lastWasTick = true; r.done = true;
       var dlg2 = getDlg();
       if (!dlg2 || !clickSelectButton(dlg2)) { mark(r, false, 'Ticked, but Select button not found - press it yourself'); stop = true; break; }
       await waitFor(function () { return !getDlg(); }, 6000);
@@ -271,7 +282,11 @@
       failed.forEach(function (f) { var d = document.createElement('div'); d.textContent = '\u2022 ' + f; skipBox.appendChild(d); });
     }
     say(summary, failed.length > 0);
-    running = false; updateCount();
+    // Pushed rows are locked so they can never be pushed twice.
+    rows.forEach(function (r) { if (r.done) { r.cb.checked = false; r.cb.disabled = true; } });
+    running = false;
+    if (rows.length > 0 && rows.every(function (r) { return r.done; })) finished = true;
+    updateCount();
   };
 
   refresh();
