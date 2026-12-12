@@ -41,7 +41,33 @@ export default async function handler(req, res) {
     const rows = await sql`
       SELECT * FROM log_entries WHERE material_number IS NULL ORDER BY created_at ASC
     `;
-    res.status(200).json(rows.map(formatEntry));
+    const entries = rows.map(formatEntry);
+
+    // Attach each material's unit -> numerator map ({ EA: 1, PAC: 10, CAR: 100 }) for the
+    // SAP push bookmarklet. Not shown anywhere in the app. If the numerator column does not
+    // exist yet (migration not run) the list still loads, just without it.
+    try {
+      const mats = [...new Set(rows.map((r) => r.material).filter(Boolean))];
+      const map = {};
+      if (mats.length > 0) {
+        const nums = await sql`
+          SELECT material, uom, numerator FROM master_list
+          WHERE material = ANY(${mats}) AND numerator IS NOT NULL
+        `;
+        for (const n of nums) {
+          const u = String(n.uom || '').trim().toUpperCase();
+          if (!u) continue;
+          map[n.material] = map[n.material] || {};
+          if (!(u in map[n.material])) map[n.material][u] = n.numerator;
+        }
+      }
+      entries.forEach((e) => { e.numerators = map[e.material] || {}; });
+    } catch (numErr) {
+      console.error('numerator lookup failed', numErr);
+      entries.forEach((e) => { e.numerators = {}; });
+    }
+
+    res.status(200).json(entries);
   } catch (err) {
     console.error(err);
     res.status(500).json({ status: 'error', message: err.message });
