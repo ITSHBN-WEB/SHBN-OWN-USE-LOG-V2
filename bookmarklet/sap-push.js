@@ -1,5 +1,5 @@
 /* SHBN Own Use Log -> SAP "Select Products for Transfer" push (bookmarklet source).
-   Run it while the "Select Products for Transfer" dialog is open in SAP. */
+   Works through each ticked record: opens Modify Product List if needed, matches Product ID + unit, ticks, presses Select, repeats. */
 (function () {
   var API = 'https://shbn-own-use-log-v2.vercel.app/api/pending-entries';
   var KEY_NAME = 'shbn-ownuse-push-key';
@@ -59,10 +59,35 @@
     var out = [];
     if (!dlg) return out;
     Array.prototype.forEach.call(dlg.querySelectorAll('li.sapMLIB, .sapMLIB'), function (li) {
-      var m = /Product ID:\s*([A-Za-z0-9\-]+)/i.exec(li.innerText || li.textContent || '');
-      if (m && !out.some(function (o) { return o.li === li; })) out.push({ li: li, id: m[1] });
+      var txt = li.innerText || li.textContent || '';
+      var m = /Product ID:\s*([A-Za-z0-9\-]+)/i.exec(txt);
+      if (m && !out.some(function (o) { return o.li === li; })) {
+        var u = /On Hand:\s*[-\d.,]+\s*([A-Za-z0-9]+)/i.exec(txt);
+        out.push({ li: li, id: m[1], uom: u ? u[1].toUpperCase() : '' });
+      }
     });
     return out;
+  }
+  async function waitFor(fn, ms) {
+    var t0 = Date.now();
+    while (Date.now() - t0 < ms) { var v = fn(); if (v) return v; await sleep(250); }
+    return fn();
+  }
+  function findByText(text) {
+    var hit = null;
+    docs().forEach(function (d) {
+      Array.prototype.forEach.call(d.querySelectorAll('button, a, [role=button], .sapMBtn, .sapMLnk'), function (b) {
+        if (!hit && visible(b) && (b.innerText || b.textContent || '').trim().toLowerCase() === text) hit = b;
+      });
+    });
+    return hit;
+  }
+  async function openDialog() {
+    if (getDlg()) return true;
+    var b = findByText('modify product list');
+    if (!b) return false;
+    realClick(b);
+    return !!(await waitFor(getDlg, 8000));
   }
   function isTicked(li) {
     var cb = li.querySelector('input[type=checkbox]');
@@ -83,6 +108,13 @@
     var m = /Selected:\s*(\d+)/i.exec(dlg.innerText || '');
     return m ? Number(m[1]) : null;
   }
+  function clickButton(dlg, label) {
+    var btns = dlg.querySelectorAll('button, .sapMBtn');
+    for (var i = 0; i < btns.length; i++) {
+      if ((btns[i].innerText || btns[i].textContent || '').trim().toLowerCase() === label) { realClick(btns[i]); return true; }
+    }
+    return false;
+  }
   function clickSelectButton(dlg) {
     var btns = dlg.querySelectorAll('button, .sapMBtn');
     for (var i = 0; i < btns.length; i++) {
@@ -95,6 +127,8 @@
     var dlg = getDlg();
     if (!dlg) return { ok: false, msg: 'Dialog closed' };
     var input = dlg.querySelector('input.sapMSFI, input[type=search]');
+    setVal(input, '');
+    await sleep(100);
     setVal(input, e.material);
     await sleep(100);
     pressEnter(input);
@@ -112,6 +146,9 @@
     if (!match) {
       return { ok: false, msg: seen.length ? 'No exact match (SAP showed ' + seen.slice(0, 3).join(', ') + ')' : 'Not found in SAP' };
     }
+    var want = String(e.uom || '').trim().toUpperCase();
+    if (!match.uom) return { ok: false, skip: true, msg: 'Skipped - could not read SAP unit (list says ' + (want || '?') + ')' };
+    if (want && match.uom !== want) return { ok: false, skip: true, msg: 'Skipped - unit mismatch: list ' + want + ' vs SAP ' + match.uom };
     await sleep(300);
     var ok = await tick(match.li);
     return ok ? { ok: true, msg: 'Ticked' } : { ok: false, msg: 'Found, but could not tick the box' };
@@ -150,11 +187,12 @@
   var refreshBtn = el('button', 'border:1px solid #cfc8ee;background:#f3f0fc;border-radius:7px;padding:4px 10px;cursor:pointer;', 'Refresh');
   bar.appendChild(allLabel); bar.appendChild(refreshBtn);
   var listBox = el('div', 'overflow:auto;flex:1;min-height:60px;');
+  var skipBox = el('div', 'display:none;padding:8px 14px;font-size:12px;color:#b3261e;background:#fdecea;border-top:1px solid #f5c6c3;max-height:140px;overflow:auto;');
   var statusLine = el('div', 'padding:8px 14px;font-size:12px;color:#5f5a76;border-top:1px solid #e6e2f6;min-height:18px;');
   var foot = el('div', 'padding:10px 14px;border-top:1px solid #e6e2f6;');
   var goBtn = el('button', 'width:100%;padding:10px;border:0;border-radius:9px;background:#5b46c4;color:#fff;font-weight:700;font-size:14px;cursor:pointer;', 'Push to SAP (0)');
   foot.appendChild(goBtn);
-  panel.appendChild(head); panel.appendChild(bar); panel.appendChild(listBox); panel.appendChild(statusLine); panel.appendChild(foot);
+  panel.appendChild(head); panel.appendChild(bar); panel.appendChild(listBox); panel.appendChild(skipBox); panel.appendChild(statusLine); panel.appendChild(foot);
 
   var entries = [], rows = [], running = false;
   function say(t, bad) { statusLine.textContent = t; statusLine.style.color = bad ? '#b3261e' : '#5f5a76'; }
@@ -194,36 +232,45 @@
   refreshBtn.onclick = refresh;
 
   goBtn.onclick = async function () {
-    var dlg = getDlg();
-    if (!dlg) { say('Open "Select Products for Transfer" in SAP first, then press Push again.', true); return; }
     running = true; updateCount();
+    skipBox.style.display = 'none'; skipBox.innerHTML = '';
     var chosen = rows.filter(function (r) { return r.cb.checked; });
-    var seenMat = {}, okCount = 0, failCount = 0;
-    for (var i = 0; i < chosen.length; i++) {
+    var seenMat = {}, okCount = 0, failed = [], lastWasTick = false, stop = false;
+    for (var i = 0; i < chosen.length && !stop; i++) {
       var r = chosen[i], mat = norm(r.e.material);
-      if (!mat) { mark(r, false, 'No material number'); failCount++; continue; }
-      if (seenMat[mat]) { mark(r, true, 'Same material already ticked'); continue; }
+      r.st.textContent = ''; 
+      if (!mat) { mark(r, false, 'No material number'); failed.push(r.e.material + ' - no material number'); continue; }
+      if (seenMat[mat]) { mark(r, true, 'Same material already added'); continue; }
+      say('(' + (i + 1) + '/' + chosen.length + ') Opening product list...');
+      if (!(await openDialog())) {
+        mark(r, false, 'Could not open "Select Products" - open the transfer first');
+        failed.push(r.e.material + ' - product list not open');
+        stop = true; break;
+      }
       say('(' + (i + 1) + '/' + chosen.length + ') Searching ' + r.e.material + '...');
       r.st.textContent = 'Searching...'; r.st.style.color = '#5f5a76';
       var res;
       try { res = await searchAndTick(r.e); } catch (err) { res = { ok: false, msg: 'Error: ' + err.message }; }
       mark(r, res.ok, res.msg);
-      if (res.ok) { seenMat[mat] = 1; okCount++; } else { failCount++; }
-      if (res.msg === 'Dialog closed') break;
+      if (!res.ok) { failed.push(r.e.material + ' (' + (r.e.description || '') + ') - ' + res.msg); lastWasTick = false; if (res.msg === 'Dialog closed') stop = true; continue; }
+      seenMat[mat] = 1; okCount++; lastWasTick = true;
+      var dlg2 = getDlg();
+      if (!dlg2 || !clickSelectButton(dlg2)) { mark(r, false, 'Ticked, but Select button not found - press it yourself'); stop = true; break; }
+      await waitFor(function () { return !getDlg(); }, 6000);
+      await sleep(700);
     }
-    var finalDlg = getDlg(), summary = okCount + ' ticked, ' + failCount + ' not ticked.';
-    if (finalDlg && okCount > 0) {
-      var cnt = selectedCount(finalDlg);
-      if (cnt !== null && cnt < okCount) {
-        say(summary + ' SAP shows only "Selected: ' + cnt + '" - Select NOT pressed. Please check the list.', true);
-      } else if (clickSelectButton(finalDlg)) {
-        say(summary + ' Select pressed.');
-      } else {
-        say(summary + ' Could not find the Select button - press it yourself.', true);
-      }
-    } else {
-      say(summary + (okCount === 0 ? ' Nothing to select.' : ''), okCount === 0);
+    // A skipped last item leaves the dialog open with nothing new ticked: close it.
+    var leftOpen = getDlg();
+    if (leftOpen && !lastWasTick) clickButton(leftOpen, 'cancel');
+    var summary = okCount + ' added to SAP, ' + failed.length + ' not added.';
+    if (failed.length) {
+      skipBox.style.display = 'block';
+      skipBox.innerHTML = '';
+      var h = document.createElement('div'); h.style.fontWeight = '700'; h.textContent = 'NOT pushed - please add manually:';
+      skipBox.appendChild(h);
+      failed.forEach(function (f) { var d = document.createElement('div'); d.textContent = '\u2022 ' + f; skipBox.appendChild(d); });
     }
+    say(summary, failed.length > 0);
     running = false; updateCount();
   };
 
