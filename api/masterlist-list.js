@@ -11,14 +11,15 @@ export default async function handler(req, res) {
   if (!checkAuth(req, res)) return;
 
   try {
-    const rows = await sql`SELECT id, ean, material, description, uom FROM master_list ORDER BY material, ean`;
+    const rows = await sql`SELECT id, ean, material, description, uom, numerator FROM master_list ORDER BY material, ean`;
     res.status(200).json(rows.map(r => ({
       id: r.id,
       ean: r.ean,
       productCode: r.ean,
       material: r.material,
       description: r.description,
-      uom: r.uom
+      uom: r.uom,
+      numerator: r.numerator
     })));
   } catch (err) {
     console.error(err);
