@@ -2,7 +2,9 @@ import { sql } from '../lib/db.js';
 import { checkAuth } from '../lib/auth.js';
 import { handlePreflight } from '../lib/cors.js';
 
-// POST /api/masterlist-update { id, material, description, uom, ean }
+// POST /api/masterlist-update { id, material, description, uom, ean, numerator? }
+// numerator: when the key is sent, '' clears it, a whole number > 0 sets it. When the key is
+// absent the stored numerator is left untouched.
 export default async function handler(req, res) {
   if (handlePreflight(req, res)) return;
   if (!checkAuth(req, res)) return;
@@ -13,6 +15,13 @@ export default async function handler(req, res) {
 
   try {
     const { id, material, description, uom, ean } = req.body;
+    const hasNumerator = Object.prototype.hasOwnProperty.call(req.body, 'numerator');
+    const rawNum = req.body.numerator == null ? '' : String(req.body.numerator).trim();
+    const numerator = rawNum === '' ? null : Number(rawNum);
+    if (hasNumerator && numerator !== null && (!Number.isInteger(numerator) || numerator < 1)) {
+      res.status(400).json({ status: 'error', message: 'Numerator must be a whole number of 1 or more.' });
+      return;
+    }
     if (!id || !material || !ean) {
       res.status(400).json({ status: 'error', message: 'Missing id, material, or EAN/UPC.' });
       return;
@@ -20,7 +29,8 @@ export default async function handler(req, res) {
 
     const result = await sql`
       UPDATE master_list
-      SET material = ${material}, description = ${description || ''}, uom = ${uom || ''}, ean = ${ean}
+      SET material = ${material}, description = ${description || ''}, uom = ${uom || ''}, ean = ${ean},
+          numerator = CASE WHEN ${hasNumerator} THEN ${numerator}::int ELSE numerator END
       WHERE id = ${id}
       RETURNING id
     `;
