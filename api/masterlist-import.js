@@ -8,8 +8,8 @@ import { handlePreflight } from '../lib/cors.js';
 // only reliable natural key here - a Material can have several EAN/UPC
 // rows for different pack units). For each uploaded row:
 //   - EAN not found yet            -> INSERT (added)
-//   - EAN found, Material or
-//     Description differs          -> UPDATE that row in place (changed)
+//   - EAN found, Material, Description,
+//     Unit or Numerator differs    -> UPDATE that row in place (changed)
 //   - EAN found, nothing differs   -> leave alone (skipped, duplicate)
 //
 // dryRun: true  -> classify only, write NOTHING. Used by the "Preview Import"
@@ -58,11 +58,14 @@ export default async function handler(req, res) {
         skipped++;
         continue;
       }
+      // numerator: whole number > 0, or null when the file has no (valid) value.
+      const nRaw = parseInt(String(row.numerator == null ? '' : row.numerator).trim(), 10);
       byEan.set(ean, {
         ean,
         material: String(row.material || '').trim(),
         description: String(row.description || '').trim(),
         uom: String(row.uom || '').trim(),
+        numerator: Number.isInteger(nRaw) && nRaw > 0 ? nRaw : null,
       });
     }
 
@@ -77,7 +80,7 @@ export default async function handler(req, res) {
     // Round-trip 1: fetch every existing row that matches any EAN in this
     // batch, in one query.
     const existingRows = await sql`
-      SELECT id, ean, material, description FROM master_list
+      SELECT id, ean, material, description, uom, numerator FROM master_list
       WHERE ean = ANY(${eans})
     `;
     // If an EAN has several existing rows, compare against the first (lowest id),
@@ -100,7 +103,10 @@ export default async function handler(req, res) {
       }
       const materialChanged = (existing.material || '') !== row.material;
       const descriptionChanged = (existing.description || '') !== row.description;
-      if (materialChanged || descriptionChanged) {
+      // Unit / numerator only count as a change when the file actually supplies a value.
+      const uomChanged = row.uom !== '' && (existing.uom || '') !== row.uom;
+      const numeratorChanged = row.numerator !== null && existing.numerator !== row.numerator;
+      if (materialChanged || descriptionChanged || uomChanged || numeratorChanged) {
         toUpdate.push({ id: existing.id, ...row });
         statuses[row.ean] = 'changed';
       } else {
@@ -125,12 +131,13 @@ export default async function handler(req, res) {
     // Round-trip 2: bulk insert every new EAN in one statement via unnest.
     if (toInsert.length > 0) {
       await sql`
-        INSERT INTO master_list (material, description, uom, ean)
+        INSERT INTO master_list (material, description, uom, ean, numerator)
         SELECT * FROM unnest(
           ${toInsert.map((r) => r.material)}::text[],
           ${toInsert.map((r) => r.description)}::text[],
           ${toInsert.map((r) => r.uom)}::text[],
-          ${toInsert.map((r) => r.ean)}::text[]
+          ${toInsert.map((r) => r.ean)}::text[],
+          ${toInsert.map((r) => r.numerator)}::int[]
         )
       `;
     }
@@ -139,13 +146,16 @@ export default async function handler(req, res) {
     if (toUpdate.length > 0) {
       await sql`
         UPDATE master_list AS m
-        SET material = u.material, description = u.description, uom = u.uom
+        SET material = u.material, description = u.description,
+            uom = CASE WHEN u.uom = '' THEN m.uom ELSE u.uom END,
+            numerator = COALESCE(u.numerator, m.numerator)
         FROM unnest(
           ${toUpdate.map((r) => r.id)}::int[],
           ${toUpdate.map((r) => r.material)}::text[],
           ${toUpdate.map((r) => r.description)}::text[],
-          ${toUpdate.map((r) => r.uom)}::text[]
-        ) AS u(id, material, description, uom)
+          ${toUpdate.map((r) => r.uom)}::text[],
+          ${toUpdate.map((r) => r.numerator)}::int[]
+        ) AS u(id, material, description, uom, numerator)
         WHERE m.id = u.id
       `;
     }
