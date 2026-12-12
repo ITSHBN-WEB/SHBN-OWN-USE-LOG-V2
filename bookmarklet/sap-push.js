@@ -123,6 +123,40 @@
     return false;
   }
 
+  // Finds the Quantity box of the product row (outside the dialog) whose Product ID is `material`.
+  function findQtyInput(material) {
+    var found = null;
+    docs().forEach(function (d) {
+      Array.prototype.forEach.call(d.querySelectorAll('input'), function (inp) {
+        if (found || !visible(inp) || /^(search|checkbox|radio|hidden|button)$/.test(inp.type) || inp.closest('.sapMDialog')) return;
+        var node = inp;
+        for (var i = 0; i < 12 && node.parentElement; i++) {
+          node = node.parentElement;
+          var t = node.innerText || '';
+          var ids = t.match(/Product ID:/gi) || [];
+          if (ids.length > 1) return;
+          var m = /Product ID:\s*([A-Za-z0-9\-]+)/i.exec(t);
+          if (m) { if (norm(m[1]) === norm(material)) found = inp; return; }
+        }
+      });
+    });
+    return found;
+  }
+  async function setQuantity(material, qty) {
+    var inp = await waitFor(function () { return findQtyInput(material); }, 6000);
+    if (!inp) return false;
+    var w = inp.ownerDocument.defaultView;
+    setVal(inp, String(qty));
+    ['keydown', 'keyup'].forEach(function (t) {
+      inp.dispatchEvent(new w.KeyboardEvent(t, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true, cancelable: true }));
+    });
+    inp.dispatchEvent(new w.Event('change', { bubbles: true }));
+    inp.blur();
+    await sleep(500);
+    var again = findQtyInput(material) || inp;
+    return String(again.value).trim() === String(qty);
+  }
+
   async function searchAndTick(e) {
     var dlg = getDlg();
     if (!dlg) return { ok: false, msg: 'Dialog closed' };
@@ -147,11 +181,25 @@
       return { ok: false, msg: seen.length ? 'No exact match (SAP showed ' + seen.slice(0, 3).join(', ') + ')' : 'Not found in SAP' };
     }
     var want = String(e.uom || '').trim().toUpperCase();
-    if (!match.uom) return { ok: false, skip: true, msg: 'Skipped - could not read SAP unit (list says ' + (want || '?') + ')' };
-    if (want && match.uom !== want) return { ok: false, skip: true, msg: 'Skipped - unit mismatch: list ' + want + ' vs SAP ' + match.uom };
+    var sapU = match.uom;
+    if (!sapU) return { ok: false, skip: true, msg: 'Skipped - could not read SAP unit (record says ' + (want || '?') + ')' };
+    // Quantity in SAP's unit: same unit = as recorded; different unit = convert with the master list numerators.
+    var qty = Number(e.quantity), sapQty = qty, note = '';
+    if (want && want !== sapU) {
+      var nums = e.numerators || {}, a = nums[want], b = nums[sapU];
+      if (!a || !b) return { ok: false, skip: true, msg: 'Skipped - record is ' + want + ', SAP is ' + sapU + ', and the numerator for ' + (!a ? want : sapU) + ' is missing in the master list' };
+      sapQty = qty * a / b;
+      if (!isFinite(sapQty) || sapQty <= 0 || Math.abs(sapQty - Math.round(sapQty)) > 1e-9) {
+        return { ok: false, skip: true, msg: 'Skipped - ' + qty + ' ' + want + ' = ' + (Math.round(sapQty * 1e6) / 1e6) + ' ' + sapU + ' (not a whole number)' };
+      }
+      sapQty = Math.round(sapQty);
+      note = ' (' + qty + ' ' + want + ' \u2192 ' + sapQty + ' ' + sapU + ')';
+    } else if (!isFinite(sapQty) || sapQty <= 0) {
+      return { ok: false, skip: true, msg: 'Skipped - invalid quantity' };
+    }
     await sleep(300);
     var ok = await tick(match.li);
-    return ok ? { ok: true, msg: 'Ticked' } : { ok: false, msg: 'Found, but could not tick the box' };
+    return ok ? { ok: true, msg: 'Added' + note, qty: sapQty, sapUom: sapU, note: note } : { ok: false, msg: 'Found, but could not tick the box' };
   }
 
   // ---------- App data ----------
@@ -269,15 +317,22 @@
       if (!dlg2 || !clickSelectButton(dlg2)) { mark(r, false, 'Ticked, but Select button not found - press it yourself'); stop = true; break; }
       await waitFor(function () { return !getDlg(); }, 6000);
       await sleep(700);
+      var qOk = false;
+      try { qOk = await setQuantity(r.e.material, res.qty); } catch (err2) { qOk = false; }
+      if (qOk) { mark(r, true, 'Added, qty ' + res.qty + ' ' + res.sapUom + (res.note || '')); }
+      else {
+        mark(r, false, 'Added, but quantity NOT set - type ' + res.qty + ' ' + res.sapUom + ' in SAP yourself');
+        failed.push(r.e.material + ' (' + (r.e.description || '') + ') - added, but set quantity ' + res.qty + ' ' + res.sapUom + ' manually');
+      }
     }
     // A skipped last item leaves the dialog open with nothing new ticked: close it.
     var leftOpen = getDlg();
     if (leftOpen && !lastWasTick) clickButton(leftOpen, 'cancel');
-    var summary = okCount + ' added to SAP, ' + failed.length + ' not added.';
+    var summary = okCount + ' added to SAP, ' + failed.length + ' need attention.';
     if (failed.length) {
       skipBox.style.display = 'block';
       skipBox.innerHTML = '';
-      var h = document.createElement('div'); h.style.fontWeight = '700'; h.textContent = 'NOT pushed - please add manually:';
+      var h = document.createElement('div'); h.style.fontWeight = '700'; h.textContent = 'NOT pushed / needs attention:';
       skipBox.appendChild(h);
       failed.forEach(function (f) { var d = document.createElement('div'); d.textContent = '\u2022 ' + f; skipBox.appendChild(d); });
     }
