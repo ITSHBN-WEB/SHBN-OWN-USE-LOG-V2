@@ -2,7 +2,8 @@ import { sql } from '../lib/db.js';
 import { checkAuth } from '../lib/auth.js';
 import { handlePreflight } from '../lib/cors.js';
 
-// POST /api/masterlist-add { material, description, uom, ean }
+// POST /api/masterlist-add { material, description, uom, ean, numerator? }
+// numerator (optional): whole number > 0 = how many base units one of this UOM holds (EA=1, PAC=10, CAR=100).
 export default async function handler(req, res) {
   if (handlePreflight(req, res)) return;
   if (!checkAuth(req, res)) return;
@@ -13,6 +14,12 @@ export default async function handler(req, res) {
 
   try {
     const { material, description, uom, ean } = req.body;
+    const rawNum = req.body.numerator == null ? '' : String(req.body.numerator).trim();
+    const numerator = rawNum === '' ? null : Number(rawNum);
+    if (numerator !== null && (!Number.isInteger(numerator) || numerator < 1)) {
+      res.status(400).json({ status: 'error', message: 'Numerator must be a whole number of 1 or more.' });
+      return;
+    }
     if (!material || !ean) {
       res.status(400).json({ status: 'error', message: 'Material and EAN/UPC are required.' });
       return;
@@ -29,8 +36,8 @@ export default async function handler(req, res) {
     }
 
     await sql`
-      INSERT INTO master_list (material, description, uom, ean)
-      VALUES (${material}, ${description || ''}, ${uom || ''}, ${ean})
+      INSERT INTO master_list (material, description, uom, ean, numerator)
+      VALUES (${material}, ${description || ''}, ${uom || ''}, ${ean}, ${numerator})
     `;
 
     res.status(200).json({ status: 'success' });
