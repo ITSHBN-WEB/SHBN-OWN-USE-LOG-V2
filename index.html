@@ -1908,9 +1908,15 @@
           <label>Description</label>
           <input type="text" id="mlAddDescription" placeholder="Material description">
         </div>
-        <div class="field">
-          <label>UOM</label>
-          <input type="text" id="mlAddUom" placeholder="e.g. EA, CAR">
+        <div class="row2">
+          <div class="field">
+            <label>UOM</label>
+            <input type="text" id="mlAddUom" placeholder="e.g. EA, CAR">
+          </div>
+          <div class="field">
+            <label>Numerator</label>
+            <input type="number" id="mlAddNumerator" min="1" step="1" placeholder="e.g. EA = 1, PAC = 10, CAR = 100">
+          </div>
         </div>
         <div id="mlAddStatus" style="font-size:12.5px; min-height:16px; margin-bottom:6px;"></div>
         <button class="btn-primary" id="mlAddBtn" type="button">Add Item</button>
@@ -1925,7 +1931,7 @@
         <div class="table-scroll" style="margin-top:12px;">
           <table id="mlSearchTable">
             <thead>
-              <tr><th>Material</th><th>Description</th><th>UOM</th><th>EAN/UPC</th><th></th></tr>
+              <tr><th>Material</th><th>Description</th><th>UOM</th><th>Numerator</th><th>EAN/UPC</th><th></th></tr>
             </thead>
             <tbody id="mlSearchBody"></tbody>
           </table>
@@ -1947,7 +1953,7 @@
           <div class="table-scroll">
             <table id="mlPreviewTable">
               <thead>
-                <tr><th>Material</th><th>Description</th><th>UOM</th><th>EAN/UPC</th><th>Result</th></tr>
+                <tr><th>Material</th><th>Description</th><th>UOM</th><th>Numerator</th><th>EAN/UPC</th><th>Result</th></tr>
               </thead>
               <tbody id="mlPreviewBody"></tbody>
             </table>
@@ -2010,8 +2016,9 @@
       <div class="field"><label>Description</label><input type="text" id="mlEditDescription"></div>
       <div class="row2">
         <div class="field"><label>UOM</label><input type="text" id="mlEditUom"></div>
-        <div class="field"><label>EAN/UPC</label><input type="text" id="mlEditEan"></div>
+        <div class="field"><label>Numerator</label><input type="number" id="mlEditNumerator" min="1" step="1" placeholder="e.g. 1, 10, 100"></div>
       </div>
+      <div class="field"><label>EAN/UPC</label><input type="text" id="mlEditEan"></div>
       <div id="mlEditStatus" style="font-size:12.5px; min-height:16px;"></div>
       <div class="btn-row">
         <button class="btn-secondary" id="mlEditCancelBtn" type="button">Cancel</button>
@@ -3433,10 +3440,16 @@
       var description = document.getElementById('mlAddDescription').value.trim();
       var uom = document.getElementById('mlAddUom').value.trim();
       var ean = document.getElementById('mlAddEan').value.trim();
+      var numerator = document.getElementById('mlAddNumerator').value.trim();
       var statusEl = document.getElementById('mlAddStatus');
 
       if (!material || !ean) {
         statusEl.textContent = 'Material and EAN/UPC are required.';
+        statusEl.style.color = 'var(--danger-dark)';
+        return;
+      }
+      if (numerator !== '' && !/^[1-9]\d*$/.test(numerator)) {
+        statusEl.textContent = 'Numerator must be a whole number of 1 or more.';
         statusEl.style.color = 'var(--danger-dark)';
         return;
       }
@@ -3446,7 +3459,7 @@
       btn.textContent = 'Adding...';
       statusEl.textContent = '';
 
-      callPost('masterlist-add', { material: material, description: description, uom: uom, ean: ean })
+      callPost('masterlist-add', { material: material, description: description, uom: uom, ean: ean, numerator: numerator })
         .then(function () {
           btn.disabled = false;
           btn.textContent = 'Add Item';
@@ -3456,6 +3469,7 @@
           document.getElementById('mlAddDescription').value = '';
           document.getElementById('mlAddUom').value = '';
           document.getElementById('mlAddEan').value = '';
+          document.getElementById('mlAddNumerator').value = '';
           refreshMasterList();
         })
         .catch(function (err) {
@@ -3513,6 +3527,7 @@
           '<td>' + escapeHtml(row.material) + '</td>' +
           '<td>' + escapeHtml(row.description) + '</td>' +
           '<td>' + escapeHtml(row.uom) + '</td>' +
+          '<td>' + escapeHtml(row.numerator == null ? '' : row.numerator) + '</td>' +
           '<td>' + escapeHtml(row.ean) + '</td>' +
           '<td class="row-actions"></td>';
         var actionsTd = tr.querySelector('.row-actions');
@@ -3539,6 +3554,7 @@
       document.getElementById('mlEditMaterial').value = row.material || '';
       document.getElementById('mlEditDescription').value = row.description || '';
       document.getElementById('mlEditUom').value = row.uom || '';
+      document.getElementById('mlEditNumerator').value = row.numerator == null ? '' : row.numerator;
       document.getElementById('mlEditEan').value = row.ean || '';
       document.getElementById('mlEditStatus').textContent = '';
       document.getElementById('mlEditModal').classList.add('open');
@@ -3555,10 +3571,16 @@
       var description = document.getElementById('mlEditDescription').value.trim();
       var uom = document.getElementById('mlEditUom').value.trim();
       var ean = document.getElementById('mlEditEan').value.trim();
+      var numerator = document.getElementById('mlEditNumerator').value.trim();
       var statusEl = document.getElementById('mlEditStatus');
 
       if (!material || !ean) {
         statusEl.textContent = 'Material and EAN/UPC are required.';
+        statusEl.style.color = 'var(--danger-dark)';
+        return;
+      }
+      if (numerator !== '' && !/^[1-9]\d*$/.test(numerator)) {
+        statusEl.textContent = 'Numerator must be a whole number of 1 or more.';
         statusEl.style.color = 'var(--danger-dark)';
         return;
       }
@@ -3567,7 +3589,7 @@
       btn.disabled = true;
       btn.textContent = 'Saving...';
 
-      callPost('masterlist-update', { id: mlEditingId, material: material, description: description, uom: uom, ean: ean })
+      callPost('masterlist-update', { id: mlEditingId, material: material, description: description, uom: uom, ean: ean, numerator: numerator })
         .then(function () {
           btn.disabled = false;
           btn.textContent = 'Save';
@@ -3686,6 +3708,7 @@
           '<td>' + escapeHtml(r.material) + '</td>' +
           '<td>' + escapeHtml(r.description) + '</td>' +
           '<td>' + escapeHtml(r.uom) + '</td>' +
+          '<td>' + escapeHtml(r.numerator) + '</td>' +
           '<td>' + escapeHtml(r.ean) + '</td>' +
           '<td><span class="status-badge ' + status + '">' + label + '</span></td>';
         body.appendChild(tr);
