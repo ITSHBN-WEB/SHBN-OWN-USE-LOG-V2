@@ -741,6 +741,7 @@
     .app-ready #navReportBtn::before { content: "▥"; }
     .app-ready #navAdminBtn::before { content: "⚙"; }
     .app-ready #navMasterlistBtn::before { content: "▣"; }
+    .app-ready #navPortalBtn::before { content: "⇄"; }
 
     .app-ready #mainContent {
       margin-left: var(--sidebar-width);
@@ -1250,6 +1251,20 @@
     }
 
 
+
+    /* Portal Tool tab */
+    .portal-h { margin: 22px 0 8px; font-size: 15px; color: var(--primary-dark, #3b2a85); }
+    .portal-bookmark {
+      display: inline-block; padding: 12px 22px; border-radius: 10px; color: #fff !important;
+      background: linear-gradient(135deg, #5b46c4, #3b2a85); font-weight: 700; text-decoration: none; cursor: grab;
+    }
+    .portal-code {
+      display: block; width: 100%; margin-top: 10px; box-sizing: border-box; padding: 8px;
+      border: 1px solid #cfc8ee; border-radius: 8px; font: 11px/1.35 Consolas, monospace; color: #3b3560; background: #faf9ff;
+    }
+    .portal-steps { padding-left: 20px; line-height: 1.7; }
+    .app-ready .tab-btn#navPortalBtn { }
+
     /* =========================================================
        Mobile view (<= 760px): sidebar becomes a slide-in drawer opened by
        a 3-line (hamburger) button in the header.
@@ -1518,6 +1533,7 @@
     <button class="tab-btn" id="navReportBtn" type="button" style="display:none;">Summary Report</button>
     <button class="tab-btn" id="navAdminBtn" type="button" style="display:none;">Record Amendment</button>
     <button class="tab-btn" id="navMasterlistBtn" type="button" style="display:none;">Update Masterlist</button>
+    <button class="tab-btn" id="navPortalBtn" type="button" style="display:none;">Portal Tool</button>
     <div class="sidebar-footer">
       <button id="sidebarPinBtn" class="sidebar-pin-btn" type="button" aria-pressed="false" aria-label="Pin sidebar open" title="Pin sidebar open; otherwise it auto-collapses"><span class="pin-icon">📌</span><span class="pin-label">Unpin sidebar</span></button>
       <div class="krk-badge" role="img" aria-label="KRK"></div>
@@ -1830,6 +1846,30 @@
             <div class="sig-field">Date :</div>
           </div>
         </div>
+      </div>
+    </div>
+
+    <!-- ================= PORTAL TOOL TAB ================= -->
+    <div id="portalTab" style="display:none;">
+      <div class="card">
+        <h2>Portal Tool</h2>
+        <p class="autofill-note" style="margin-top:0;">Ticks your pending Own Use items in SAP's "Select Products for Transfer" box for you. It never presses Submit.</p>
+
+        <h3 class="portal-h">1. Install the bookmarklet</h3>
+        <p><b>Computer:</b> drag this button onto your bookmarks bar.</p>
+        <p><a id="portalBookmarkLink" class="portal-bookmark" href="#" onclick="return false;">Own Use &rarr; SAP</a></p>
+        <p><b>Phone or if dragging does not work:</b> copy the code, create a new bookmark with any name, and paste the code as its address.</p>
+        <button class="btn-secondary" id="portalCopyBtn" type="button">Copy bookmarklet code</button>
+        <textarea id="portalCode" class="portal-code" readonly rows="6"></textarea>
+
+        <h3 class="portal-h">2. Use it</h3>
+        <ol class="portal-steps">
+          <li>In SAP, open <b>Transfer Stock</b> and press <b>+</b> so "Select Products for Transfer" is showing.</li>
+          <li>Select the <b>Own Use &rarr; SAP</b> bookmark.</li>
+          <li>Tick the pending records to push (or <b>Select all</b>), then press <b>Push to SAP</b>.</li>
+          <li>When it finishes, check the ticked items in SAP and submit there yourself.</li>
+        </ol>
+        <p class="autofill-note">The first time on each computer it asks for this app's password once, then remembers it.</p>
       </div>
     </div>
 
@@ -2241,6 +2281,7 @@
       document.getElementById('navReportBtn').style.display = 'inline-block';
       document.getElementById('navAdminBtn').style.display = 'inline-block';
       document.getElementById('navMasterlistBtn').style.display = 'inline-block';
+      document.getElementById('navPortalBtn').style.display = 'inline-block';
       switchTab('entry');
     }
 
@@ -2354,12 +2395,14 @@
       document.getElementById('reportTab').style.display = tab === 'report' ? 'block' : 'none';
       document.getElementById('adminTab').style.display = tab === 'admin' ? 'block' : 'none';
       document.getElementById('masterlistTab').style.display = tab === 'masterlist' ? 'block' : 'none';
+      document.getElementById('portalTab').style.display = tab === 'portal' ? 'block' : 'none';
 
       document.getElementById('navEntryBtn').classList.toggle('active', tab === 'entry');
       document.getElementById('navPendingBtn').classList.toggle('active', tab === 'pending');
       document.getElementById('navReportBtn').classList.toggle('active', tab === 'report');
       document.getElementById('navAdminBtn').classList.toggle('active', tab === 'admin');
       document.getElementById('navMasterlistBtn').classList.toggle('active', tab === 'masterlist');
+      document.getElementById('navPortalBtn').classList.toggle('active', tab === 'portal');
 
       if (tab === 'pending') loadPendingEntries();
       if (tab === 'admin') loadAdminEntries();
@@ -2370,6 +2413,23 @@
     document.getElementById('navReportBtn').addEventListener('click', function () { switchTab('report'); });
     document.getElementById('navAdminBtn').addEventListener('click', function () { switchTab('admin'); });
     document.getElementById('navMasterlistBtn').addEventListener('click', function () { switchTab('masterlist'); });
+    document.getElementById('navPortalBtn').addEventListener('click', function () { switchTab('portal'); });
+
+    // Portal Tool: bookmarklet code is set from JS so the page never treats it as a real link.
+    (function setupPortalTool() {
+      var code = "javascript:!function(){var e=\"shbn-ownuse-push-key\",t=\"ou-push-panel\",n=document.getElementById(t);function r(e){return new Promise(function(t){setTimeout(t,e)})}function o(e){return String(e??\"\").trim().replace(/^0+/,\"\")}function i(){var e,t=null;return(e=[document],Array.prototype.forEach.call(document.querySelectorAll(\"iframe\"),function(t){try{t.contentDocument&&e.push(t.contentDocument)}catch(e){}}),e).forEach(function(e){Array.prototype.forEach.call(e.querySelectorAll(\".sapMDialog\"),function(e){!t&&function(e){var t=e.getBoundingClientRect();return t.width>0&&t.height>0}(e)&&e.querySelector(\"input.sapMSFI, input[type=search]\")&&(t=e)})}),t}function a(e){var t=e.ownerDocument.defaultView;[\"pointerdown\",\"mousedown\",\"pointerup\",\"mouseup\",\"click\"].forEach(function(n){var r=0===n.indexOf(\"pointer\")&&t.PointerEvent?t.PointerEvent:t.MouseEvent;e.dispatchEvent(new r(n,{bubbles:!0,cancelable:!0,view:t,button:0}))})}function c(e){var t=e.querySelector(\".sapMSFS\");t&&a(t)}function l(e){var t=[];return e?(Array.prototype.forEach.call(e.querySelectorAll(\"li.sapMLIB, .sapMLIB\"),function(e){var n=/Product ID:\\s*([A-Za-z0-9\\-]+)/i.exec(e.innerText||e.textContent||\"\");n&&!t.some(function(t){return t.li===e})&&t.push({li:e,id:n[1]})}),t):t}function d(e){var t=e.querySelector(\"input[type=checkbox]\");if(t&&t.checked)return!0;if(e.classList.contains(\"sapMLIBSelected\"))return!0;if(\"true\"===e.getAttribute(\"aria-selected\"))return!0;var n=e.querySelector(\".sapMCb\");return!(!n||!n.classList.contains(\"sapMCbMarkChecked\")&&\"true\"!==n.getAttribute(\"aria-checked\"))}async function s(e){var t=i();if(!t)return{ok:!1,msg:\"Dialog closed\"};var n=t.querySelector(\"input.sapMSFI, input[type=search]\");!function(e,t){var n=e.ownerDocument.defaultView;e.focus(),Object.getOwnPropertyDescriptor(n.HTMLInputElement.prototype,\"value\").set.call(e,t),e.dispatchEvent(new n.Event(\"input\",{bubbles:!0})),e.dispatchEvent(new n.Event(\"change\",{bubbles:!0}))}(n,e.material),await r(100),function(e){var t=e.ownerDocument.defaultView;[\"keydown\",\"keypress\",\"keyup\"].forEach(function(n){e.dispatchEvent(new t.KeyboardEvent(n,{key:\"Enter\",code:\"Enter\",keyCode:13,which:13,bubbles:!0,cancelable:!0}))});var n=e.closest(\"form\");n&&n.dispatchEvent(new t.Event(\"submit\",{bubbles:!0,cancelable:!0}))}(n);for(var s=Date.now(),p=!1,u=null,f=[];Date.now()-s<9e3;){if(await r(250),!(t=i()))return{ok:!1,msg:\"Dialog closed\"};var h=l(t);if(f=h.map(function(e){return e.id}),u=h.filter(function(t){return o(t.id)===o(e.material)})[0])break;!p&&Date.now()-s>2500&&(c(t),p=!0)}return u?(await r(300),await async function(e){if(d(e))return!0;var t=e.querySelector(\".sapMCbBg\")||e.querySelector(\".sapMCb\")||e.querySelector(\"input[type=checkbox]\");return t&&(a(t),await r(250)),d(e)||(a(e),await r(250)),d(e)}(u.li)?{ok:!0,msg:\"Ticked\"}:{ok:!1,msg:\"Found, but could not tick the box\"}):{ok:!1,msg:f.length?\"No exact match (SAP showed \"+f.slice(0,3).join(\", \")+\")\":\"Not found in SAP\"}}n&&n.remove();var p=document.createElement(\"div\");function u(e,t,n){var r=document.createElement(e);return t&&(r.style.cssText=t),null!=n&&(r.textContent=n),r}p.id=t,p.style.cssText=\"position:fixed;top:12px;right:12px;width:380px;max-height:86vh;display:flex;flex-direction:column;background:#fff;color:#2b2350;border:1px solid #cfc8ee;border-radius:12px;box-shadow:0 10px 40px rgba(0,0,0,.45);font:13px/1.35 Arial,sans-serif;z-index:2147483600;\",document.body.appendChild(p);var f=u(\"div\",\"display:flex;align-items:center;justify-content:space-between;padding:10px 14px;background:#4b3a9a;color:#fff;border-radius:11px 11px 0 0;font-weight:700;\",\"Own Use \u2192 SAP\"),h=u(\"button\",\"background:none;border:0;color:#fff;font-size:18px;cursor:pointer;\",\"\u2715\");h.onclick=function(){p.remove()},f.appendChild(h);var g=u(\"div\",\"display:flex;align-items:center;justify-content:space-between;padding:8px 14px;border-bottom:1px solid #e6e2f6;\"),b=u(\"label\",\"display:flex;align-items:center;gap:6px;cursor:pointer;font-weight:700;\"),x=document.createElement(\"input\");x.type=\"checkbox\",b.appendChild(x),b.appendChild(document.createTextNode(\"Select all\"));var m=u(\"button\",\"border:1px solid #cfc8ee;background:#f3f0fc;border-radius:7px;padding:4px 10px;cursor:pointer;\",\"Refresh\");g.appendChild(b),g.appendChild(m);var v=u(\"div\",\"overflow:auto;flex:1;min-height:60px;\"),y=u(\"div\",\"padding:8px 14px;font-size:12px;color:#5f5a76;border-top:1px solid #e6e2f6;min-height:18px;\"),w=u(\"div\",\"padding:10px 14px;border-top:1px solid #e6e2f6;\"),k=u(\"button\",\"width:100%;padding:10px;border:0;border-radius:9px;background:#5b46c4;color:#fff;font-weight:700;font-size:14px;cursor:pointer;\",\"Push to SAP (0)\");w.appendChild(k),p.appendChild(f),p.appendChild(g),p.appendChild(v),p.appendChild(y),p.appendChild(w);var S=[],C=[],E=!1;function A(e,t){y.textContent=e,y.style.color=t?\"#b3261e\":\"#5f5a76\"}function P(){var e=C.filter(function(e){return e.cb.checked}).length;k.textContent=\"Push to SAP (\"+e+\")\",k.disabled=E||0===e,k.style.opacity=k.disabled?\".5\":\"1\",x.checked=C.length>0&&e===C.length}function M(){if(v.innerHTML=\"\",C=[],!S.length)return v.appendChild(u(\"div\",\"padding:16px;text-align:center;color:#5f5a76;\",\"No pending records.\")),void P();S.forEach(function(e){var t=u(\"label\",\"display:flex;gap:8px;align-items:flex-start;padding:8px 14px;border-bottom:1px solid #f0edfa;cursor:pointer;\"),n=document.createElement(\"input\");n.type=\"checkbox\",n.style.marginTop=\"3px\",n.onchange=P;var r=u(\"div\",\"flex:1;min-width:0;\");r.appendChild(u(\"div\",\"font-weight:700;\",(e.material||\"(no material)\")+\"  \u00d7 \"+(null==e.quantity?\"\":e.quantity)+\" \"+(e.uom||\"\"))),r.appendChild(u(\"div\",\"font-size:12px;color:#5f5a76;\",e.description||\"\"));var o=u(\"div\",\"font-size:12px;font-weight:700;margin-top:2px;\",\"\");r.appendChild(o),t.appendChild(n),t.appendChild(r),v.appendChild(t),C.push({e,cb:n,st:o})}),P()}function q(e,t,n){e.st.textContent=(t?\"\u2713 \":\"\u2717 \")+n,e.st.style.color=t?\"#1d6b47\":\"#b3261e\"}async function D(){A(\"Loading pending records...\");try{S=await async function(){var t=localStorage.getItem(e);if(!t){if(!(t=prompt(\"Own Use Log password (saved on this computer for next time):\")))throw new Error(\"Password needed\");localStorage.setItem(e,t)}var n=await fetch(\"https://shbn-own-use-log-v2.vercel.app/api/pending-entries\",{headers:{\"x-api-key\":t}});if(401===n.status||403===n.status)throw localStorage.removeItem(e),new Error(\"Wrong password - click Refresh to try again\");if(!n.ok)throw new Error(\"App returned \"+n.status);var r=await n.json();return Array.isArray(r)?r:r.entries||[]}(),M(),A(S.length+\" pending record(s).\")}catch(e){S=[],M(),A(\"Could not load: \"+e.message,!0)}}x.onchange=function(){C.forEach(function(e){e.cb.checked=x.checked}),P()},m.onclick=D,k.onclick=async function(){if(i()){E=!0,P();for(var e=C.filter(function(e){return e.cb.checked}),t={},n=0,r=0,c=0;c<e.length;c++){var l=e[c],d=o(l.e.material);if(d)if(t[d])q(l,!0,\"Same material already ticked\");else{var p;A(\"(\"+(c+1)+\"/\"+e.length+\") Searching \"+l.e.material+\"...\"),l.st.textContent=\"Searching...\",l.st.style.color=\"#5f5a76\";try{p=await s(l.e)}catch(e){p={ok:!1,msg:\"Error: \"+e.message}}if(q(l,p.ok,p.msg),p.ok?(t[d]=1,n++):r++,\"Dialog closed\"===p.msg)break}else q(l,!1,\"No material number\"),r++}var u=i(),f=n+\" ticked, \"+r+\" not ticked.\";if(u&&n>0){var h=function(e){var t=/Selected:\\s*(\\d+)/i.exec(e.innerText||\"\");return t?Number(t[1]):null}(u);null!==h&&h<n?A(f+' SAP shows only \"Selected: '+h+'\" - Select NOT pressed. Please check the list.',!0):!function(e){for(var t=e.querySelectorAll(\"button, .sapMBtn\"),n=0;n<t.length;n++)if(\"select\"===(t[n].innerText||t[n].textContent||\"\").trim().toLowerCase())return a(t[n]),!0;return!1}(u)?A(f+\" Could not find the Select button - press it yourself.\",!0):A(f+\" Select pressed.\")}else A(f+(0===n?\" Nothing to select.\":\"\"),0===n);E=!1,P()}else A('Open \"Select Products for Transfer\" in SAP first, then press Push again.',!0)},D()}();";
+      var link = document.getElementById('portalBookmarkLink');
+      var box = document.getElementById('portalCode');
+      link.setAttribute('href', code);
+      box.value = code;
+      document.getElementById('portalCopyBtn').addEventListener('click', function () {
+        var btn = this;
+        function done() { btn.textContent = '\u2713 Copied'; setTimeout(function () { btn.textContent = 'Copy bookmarklet code'; }, 1800); }
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(code).then(done, function () { box.select(); document.execCommand('copy'); done(); });
+        } else { box.select(); document.execCommand('copy'); done(); }
+      });
+    })();
 
     // Clicking (or pressing Enter/Space on) the pending banner jumps to Pending Entry.
     (function wirePendingBanner() {
