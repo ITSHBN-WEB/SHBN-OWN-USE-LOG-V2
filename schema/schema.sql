@@ -10,7 +10,8 @@ CREATE TABLE IF NOT EXISTS master_list (
   material         TEXT,
   description      TEXT,
   uom              TEXT,
-  ean              TEXT
+  ean              TEXT,
+  numerator        INTEGER   -- units of the base unit in one of this UOM (EA=1, PAC=10, CAR=100); used by the SAP push
 );
 
 CREATE TABLE IF NOT EXISTS log_entries (
@@ -41,3 +42,6 @@ CREATE INDEX IF NOT EXISTS idx_master_list_ean ON master_list (ean);
 CREATE INDEX IF NOT EXISTS idx_log_entries_pending ON log_entries (id) WHERE material_number IS NULL;
 
 CREATE INDEX IF NOT EXISTS idx_log_entries_created_at ON log_entries (created_at);
+
+-- Added later (run once on an existing database):
+ALTER TABLE master_list ADD COLUMN IF NOT EXISTS numerator INTEGER;
