@@ -45,3 +45,5 @@ CREATE INDEX IF NOT EXISTS idx_log_entries_created_at ON log_entries (created_at
 
 -- Added later (run once on an existing database):
 ALTER TABLE master_list ADD COLUMN IF NOT EXISTS numerator INTEGER;
+ALTER TABLE log_entries ADD COLUMN IF NOT EXISTS sap_push_count INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE log_entries ADD COLUMN IF NOT EXISTS sap_last_pushed_at TIMESTAMPTZ;
