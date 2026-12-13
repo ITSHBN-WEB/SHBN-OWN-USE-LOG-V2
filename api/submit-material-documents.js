@@ -1,6 +1,7 @@
 import { sql } from '../lib/db.js';
 import { checkAuth } from '../lib/auth.js';
 import { handlePreflight } from '../lib/cors.js';
+import { logActivity } from '../lib/activity.js';
 
 // Batch "Copy to SAP" confirmation: assigns a Material Document number
 // (+ who/when keyed it in) to a set of previously-pending rows. Index.html
@@ -25,8 +26,9 @@ export default async function handler(req, res) {
       return;
     }
 
+    const completed = [];
     for (const e of entries) {
-      await sql`
+      const done = await sql`
         UPDATE log_entries
         SET
           material_number = ${e.materialDocument},
@@ -35,10 +37,22 @@ export default async function handler(req, res) {
         WHERE id = ${e.id}
           AND material_number IS NULL
           AND material = ${e.expectedMaterial}
+        RETURNING id, material, quantity, uom
       `;
+      if (done.length > 0) completed.push({ ...done[0], doc: e.materialDocument });
       // Rows that don't match (already updated/removed by someone else)
       // are silently skipped rather than failing the whole batch -
       // they'll simply still show up as pending for the user to retry.
+    }
+
+    if (completed.length > 0) {
+      const docs = [...new Set(completed.map((c) => c.doc))].join(', ');
+      await logActivity(
+        'completed',
+        `Completed ${completed.length} record(s) - Material Document ${docs}`,
+        completed.map((c) => `${c.material} x ${c.quantity} ${c.uom || ''}`),
+        keyInBy
+      );
     }
 
     const pendingCountRows = await sql`

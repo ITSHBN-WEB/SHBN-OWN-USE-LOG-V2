@@ -1,6 +1,7 @@
 import { sql } from '../lib/db.js';
 import { checkAuth } from '../lib/auth.js';
 import { handlePreflight } from '../lib/cors.js';
+import { logActivity } from '../lib/activity.js';
 
 // POST /api/masterlist-import { rows: [{material, description, uom, ean}, ...], dryRun?: boolean }
 //
@@ -158,6 +159,10 @@ export default async function handler(req, res) {
         ) AS u(id, material, description, uom, numerator)
         WHERE m.id = u.id
       `;
+    }
+
+    if (toInsert.length + toUpdate.length > 0) {
+      await logActivity('masterlist', `Masterlist bulk import: ${toInsert.length} new, ${toUpdate.length} changed`, [`${skipped} duplicate/ignored row(s) in this batch of ${rows.length}`]);
     }
 
     res.status(200).json({

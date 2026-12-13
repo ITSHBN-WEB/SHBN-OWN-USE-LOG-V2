@@ -2,6 +2,7 @@ import { sql } from '../lib/db.js';
 import { checkAuth } from '../lib/auth.js';
 import { handlePreflight } from '../lib/cors.js';
 import { formatEntry, formatDate } from '../lib/format.js';
+import { logActivity } from '../lib/activity.js';
 
 // GET /api/pending-entries?action=pending
 //   Public, unauthenticated pending-count check for the SHBN Control
@@ -44,20 +45,64 @@ export default async function handler(req, res) {
   if (req.method === 'POST') {
     try {
       const body = req.body || {};
-      const ids = Array.isArray(body.ids) ? body.ids.map(Number).filter((n) => Number.isInteger(n)) : [];
-      if (body.action !== 'mark-sap-pushed' || ids.length === 0) {
-        res.status(400).json({ status: 'error', message: 'Expected { action: "mark-sap-pushed", ids: [...] }' });
+      // entries: [{ id, qty, uom }] where qty/uom = the quantity converted to SAP's unit (Sloc 2000).
+      const list = Array.isArray(body.entries) ? body.entries : (Array.isArray(body.ids) ? body.ids.map((id) => ({ id })) : []);
+      const items = list
+        .map((x) => ({ id: Number(x.id), qty: x.qty == null || x.qty === '' ? null : Number(x.qty), uom: x.uom ? String(x.uom) : null }))
+        .filter((x) => Number.isInteger(x.id));
+      if (body.action !== 'mark-sap-pushed' || items.length === 0) {
+        res.status(400).json({ status: 'error', message: 'Expected { action: "mark-sap-pushed", entries: [{id, qty, uom}] }' });
         return;
       }
       const updated = await sql`
-        UPDATE log_entries
-        SET sap_push_count = COALESCE(sap_push_count, 0) + 1, sap_last_pushed_at = NOW()
-        WHERE id = ANY(${ids}::int[])
-        RETURNING id, sap_push_count, sap_last_pushed_at
+        UPDATE log_entries AS l
+        SET sap_push_count = COALESCE(l.sap_push_count, 0) + 1,
+            sap_last_pushed_at = NOW(),
+            sap_qty = u.qty,
+            sap_uom = u.uom
+        FROM unnest(${items.map((x) => x.id)}::int[], ${items.map((x) => x.qty)}::numeric[], ${items.map((x) => x.uom)}::text[]) AS u(id, qty, uom)
+        WHERE l.id = u.id
+        RETURNING l.id, l.material, l.quantity, l.uom, l.sap_push_count, l.sap_last_pushed_at, l.sap_qty, l.sap_uom
+      `;
+      await logActivity(
+        'sap_push',
+        `Pushed ${updated.length} entr${updated.length === 1 ? 'y' : 'ies'} to SAP (Sloc 2000)`,
+        updated.map((r) => `${r.material}: ${r.quantity} ${r.uom || ''}${r.sap_qty != null ? ' -> ' + Number(r.sap_qty) + ' ' + (r.sap_uom || '') : ''}${r.sap_push_count > 1 ? ' (pushed ' + r.sap_push_count + 'x)' : ''}`),
+        null
+      );
+      res.status(200).json({
+        status: 'success',
+        entries: updated.map((r) => ({
+          id: r.id,
+          sapPushCount: r.sap_push_count,
+          sapLastPushedAt: formatDate(r.sap_last_pushed_at),
+          sapQty: r.sap_qty == null ? null : Number(r.sap_qty),
+          sapUom: r.sap_uom,
+        })),
+      });
+    } catch (err) {
+      console.error(err);
+      res.status(500).json({ status: 'error', message: err.message });
+    }
+    return;
+  }
+
+  // GET /api/pending-entries?action=activity&limit=10&offset=0  -> Own Use Record Log, newest first.
+  if (action === 'activity') {
+    try {
+      const limit = Math.min(Math.max(parseInt(req.query.limit, 10) || 10, 1), 50);
+      const offset = Math.max(parseInt(req.query.offset, 10) || 0, 0);
+      const rows = await sql`
+        SELECT id, created_at, type, summary, detail, actor FROM activity_log
+        ORDER BY created_at DESC, id DESC
+        LIMIT ${limit + 1} OFFSET ${offset}
       `;
       res.status(200).json({
         status: 'success',
-        entries: updated.map((r) => ({ id: r.id, sapPushCount: r.sap_push_count, sapLastPushedAt: formatDate(r.sap_last_pushed_at) })),
+        hasMore: rows.length > limit,
+        activities: rows.slice(0, limit).map((r) => ({
+          id: r.id, date: formatDate(r.created_at), type: r.type, summary: r.summary, detail: r.detail, actor: r.actor,
+        })),
       });
     } catch (err) {
       console.error(err);
@@ -74,6 +119,8 @@ export default async function handler(req, res) {
       ...formatEntry(r),
       sapPushCount: r.sap_push_count || 0,
       sapLastPushedAt: r.sap_last_pushed_at ? formatDate(r.sap_last_pushed_at) : null,
+      sapQty: r.sap_qty == null ? null : Number(r.sap_qty),
+      sapUom: r.sap_uom || null,
     }));
 
     // Attach each material's unit -> numerator map ({ EA: 1, PAC: 10, CAR: 100 }) for the

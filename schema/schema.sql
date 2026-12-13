@@ -47,3 +47,15 @@ CREATE INDEX IF NOT EXISTS idx_log_entries_created_at ON log_entries (created_at
 ALTER TABLE master_list ADD COLUMN IF NOT EXISTS numerator INTEGER;
 ALTER TABLE log_entries ADD COLUMN IF NOT EXISTS sap_push_count INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE log_entries ADD COLUMN IF NOT EXISTS sap_last_pushed_at TIMESTAMPTZ;
+ALTER TABLE log_entries ADD COLUMN IF NOT EXISTS sap_qty NUMERIC;
+ALTER TABLE log_entries ADD COLUMN IF NOT EXISTS sap_uom TEXT;
+
+CREATE TABLE IF NOT EXISTS activity_log (
+  id         SERIAL PRIMARY KEY,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  type       TEXT NOT NULL,   -- new_entry | sap_push | completed | masterlist
+  summary    TEXT NOT NULL,
+  detail     TEXT,
+  actor      TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_activity_log_created_at ON activity_log (created_at DESC);

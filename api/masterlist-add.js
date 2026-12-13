@@ -1,6 +1,7 @@
 import { sql } from '../lib/db.js';
 import { checkAuth } from '../lib/auth.js';
 import { handlePreflight } from '../lib/cors.js';
+import { logActivity } from '../lib/activity.js';
 
 // POST /api/masterlist-add { material, description, uom, ean, numerator? }
 // numerator (optional): whole number > 0 = how many base units one of this UOM holds (EA=1, PAC=10, CAR=100).
@@ -39,6 +40,8 @@ export default async function handler(req, res) {
       INSERT INTO master_list (material, description, uom, ean, numerator)
       VALUES (${material}, ${description || ''}, ${uom || ''}, ${ean}, ${numerator})
     `;
+
+    await logActivity('masterlist', 'Masterlist: item added', [`${material} - ${description || ''}`, `UOM ${uom || '-'} | numerator ${numerator == null ? '-' : numerator} | EAN ${ean}`]);
 
     res.status(200).json({ status: 'success' });
   } catch (err) {

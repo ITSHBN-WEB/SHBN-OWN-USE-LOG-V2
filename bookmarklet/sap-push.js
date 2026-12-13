@@ -212,9 +212,9 @@
     return key;
   }
   // Tells the app these records were pushed, so the next person is warned. Returns saved entries or null.
-  async function recordPushes(ids) {
+  async function recordPushes(items) {
     try {
-      var res = await fetch(API, { method: 'POST', headers: { 'x-api-key': getKey(), 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'mark-sap-pushed', ids: ids }) });
+      var res = await fetch(API, { method: 'POST', headers: { 'x-api-key': getKey(), 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'mark-sap-pushed', entries: items }) });
       if (!res.ok) return null;
       var data = await res.json();
       return data.entries || null;
@@ -403,7 +403,7 @@
       try { qOk = await setQuantity(g.material, total); } catch (err2) { qOk = false; }
       var sumText = valid.length > 1 ? valid.map(function (v) { return v.c.text; }).join(' + ') + ' = ' + total + ' ' + f.sapUom : valid[0].c.text;
       valid.forEach(function (v) {
-        v.r.done = true; okCount++;
+        v.r.done = true; okCount++; v.r.pushQty = v.c.qty; v.r.pushUom = f.sapUom;
         if (qOk) { mark(v.r, true, valid.length > 1 ? 'Added in total ' + total + ' ' + f.sapUom + ' (' + sumText + ')' : 'Added, qty ' + total + ' ' + f.sapUom + (v.c.text !== total + ' ' + f.sapUom ? ' (' + v.c.text + ')' : '')); }
         else { fail(v.r, 'Added, but quantity NOT set - type ' + total + ' ' + f.sapUom + ' in SAP yourself'); }
       });
@@ -412,10 +412,10 @@
     var pushedRows = chosen.filter(function (r) { return r.done; });
     var historyNote = '';
     if (pushedRows.length) {
-      var saved = await recordPushes(pushedRows.map(function (r) { return r.e.id; }));
+      var saved = await recordPushes(pushedRows.map(function (r) { return { id: r.e.id, qty: r.pushQty, uom: r.pushUom }; }));
       if (saved) {
         saved.forEach(function (x) {
-          pushedRows.forEach(function (r) { if (Number(r.e.id) === Number(x.id)) { r.e.sapPushCount = x.sapPushCount; r.e.sapLastPushedAt = x.sapLastPushedAt; updateBadge(r); } });
+          pushedRows.forEach(function (r) { if (Number(r.e.id) === Number(x.id)) { r.e.sapPushCount = x.sapPushCount; r.e.sapLastPushedAt = x.sapLastPushedAt; r.e.sapQty = x.sapQty; r.e.sapUom = x.sapUom; updateBadge(r); } });
         });
       } else {
         historyNote = ' (push history could not be saved)';

@@ -3,6 +3,7 @@ import { checkAuth } from '../lib/auth.js';
 import { handlePreflight } from '../lib/cors.js';
 import { formatDate, formatMonthLabel } from '../lib/format.js';
 import { DEFAULTS } from '../lib/constants.js';
+import { logActivity } from '../lib/activity.js';
 
 export default async function handler(req, res) {
   if (handlePreflight(req, res)) return;
@@ -37,6 +38,13 @@ export default async function handler(req, res) {
         )
       `;
     }
+
+    await logActivity(
+      'new_entry',
+      `New entry: ${entries.length} item(s) submitted`,
+      entries.map((e) => `${e.material || e.productCode} x ${e.quantity} ${e.uom || ''} - ${e.description || ''}`),
+      entries[0] && entries[0].submittedBy
+    );
 
     const pendingCountRows = await sql`
       SELECT COUNT(*)::int AS count FROM log_entries WHERE material_number IS NULL
