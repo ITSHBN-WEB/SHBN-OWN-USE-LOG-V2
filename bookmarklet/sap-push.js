@@ -202,13 +202,26 @@
   }
 
   // ---------- App data ----------
-  async function loadPending() {
+  function getKey() {
     var key = localStorage.getItem(KEY_NAME);
     if (!key) {
       key = prompt('Own Use Log password (saved on this computer for next time):');
       if (!key) throw new Error('Password needed');
       localStorage.setItem(KEY_NAME, key);
     }
+    return key;
+  }
+  // Tells the app these records were pushed, so the next person is warned. Returns saved entries or null.
+  async function recordPushes(ids) {
+    try {
+      var res = await fetch(API, { method: 'POST', headers: { 'x-api-key': getKey(), 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'mark-sap-pushed', ids: ids }) });
+      if (!res.ok) return null;
+      var data = await res.json();
+      return data.entries || null;
+    } catch (e) { return null; }
+  }
+  async function loadPending() {
+    var key = getKey();
     var res = await fetch(API, { headers: { 'x-api-key': key } });
     if (res.status === 401 || res.status === 403) { localStorage.removeItem(KEY_NAME); throw new Error('Wrong password - click Refresh to try again'); }
     if (!res.ok) throw new Error('App returned ' + res.status);
@@ -230,59 +243,95 @@
   var bar = el('div', 'display:flex;align-items:center;justify-content:space-between;padding:8px 14px;border-bottom:1px solid #e6e2f6;');
   var allLabel = el('label', 'display:flex;align-items:center;gap:6px;cursor:pointer;font-weight:700;');
   var allBox = document.createElement('input'); allBox.type = 'checkbox';
-  allLabel.appendChild(allBox); allLabel.appendChild(document.createTextNode('Select all'));
+  allLabel.appendChild(allBox); allLabel.appendChild(document.createTextNode('Select all on this page'));
   var refreshBtn = el('button', 'border:1px solid #cfc8ee;background:#f3f0fc;border-radius:7px;padding:4px 10px;cursor:pointer;', 'Refresh');
   bar.appendChild(allLabel); bar.appendChild(refreshBtn);
   var listBox = el('div', 'overflow:auto;flex:1;min-height:60px;');
+  var pager = el('div', 'display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px 14px;border-top:1px solid #e6e2f6;font-size:12px;color:#5f5a76;');
+  var prevBtn = el('button', 'border:1px solid #cfc8ee;background:#f3f0fc;border-radius:7px;padding:3px 10px;cursor:pointer;', 'Prev');
+  var nextBtn = el('button', 'border:1px solid #cfc8ee;background:#f3f0fc;border-radius:7px;padding:3px 10px;cursor:pointer;', 'Next');
+  var pageInfo = el('div', 'flex:1;text-align:center;');
+  var sizeSel = document.createElement('select'); sizeSel.style.cssText = 'border:1px solid #cfc8ee;border-radius:6px;padding:2px;';
+  [10, 20, 50].forEach(function (n) { var o = document.createElement('option'); o.value = n; o.textContent = n + ' / page'; sizeSel.appendChild(o); });
+  pager.appendChild(prevBtn); pager.appendChild(pageInfo); pager.appendChild(nextBtn); pager.appendChild(sizeSel);
   var skipBox = el('div', 'display:none;padding:8px 14px;font-size:12px;color:#b3261e;background:#fdecea;border-top:1px solid #f5c6c3;max-height:140px;overflow:auto;');
   var statusLine = el('div', 'padding:8px 14px;font-size:12px;color:#5f5a76;border-top:1px solid #e6e2f6;min-height:18px;');
   var foot = el('div', 'padding:10px 14px;border-top:1px solid #e6e2f6;');
   var goBtn = el('button', 'width:100%;padding:10px;border:0;border-radius:9px;background:#5b46c4;color:#fff;font-weight:700;font-size:14px;cursor:pointer;', 'Push to SAP (0)');
   foot.appendChild(goBtn);
-  panel.appendChild(head); panel.appendChild(bar); panel.appendChild(listBox); panel.appendChild(skipBox); panel.appendChild(statusLine); panel.appendChild(foot);
+  panel.appendChild(head); panel.appendChild(bar); panel.appendChild(listBox); panel.appendChild(pager); panel.appendChild(skipBox); panel.appendChild(statusLine); panel.appendChild(foot);
 
-  var entries = [], rows = [], running = false, finished = false;
+  var entries = [], rows = [], running = false, finished = false, page = 0, pageSize = 10;
   function say(t, bad) { statusLine.textContent = t; statusLine.style.color = bad ? '#b3261e' : '#5f5a76'; }
+  function pageRows() { return rows.slice(page * pageSize, page * pageSize + pageSize); }
+  function totalPages() { return Math.max(1, Math.ceil(rows.length / pageSize)); }
+  function applyPage() {
+    if (page >= totalPages()) page = totalPages() - 1;
+    if (page < 0) page = 0;
+    rows.forEach(function (r, i) { r.line.style.display = (i >= page * pageSize && i < page * pageSize + pageSize) ? 'flex' : 'none'; });
+    listBox.scrollTop = 0;
+    updateCount();
+  }
   function updateCount() {
+    var tp = totalPages();
+    prevBtn.disabled = running || page <= 0; nextBtn.disabled = running || page >= tp - 1; sizeSel.disabled = running;
+    prevBtn.style.opacity = prevBtn.disabled ? '.5' : '1'; nextBtn.style.opacity = nextBtn.disabled ? '.5' : '1';
     if (finished) {
       goBtn.textContent = 'Close';
       goBtn.disabled = false;
       goBtn.style.opacity = '1';
       goBtn.style.background = '#1d6b47';
-      allBox.disabled = true; refreshBtn.disabled = true;
+      allBox.disabled = true; refreshBtn.disabled = true; prevBtn.disabled = true; nextBtn.disabled = true; sizeSel.disabled = true;
       return;
     }
-    var open = rows.filter(function (r) { return !r.done; });
+    var open = pageRows().filter(function (r) { return !r.done; });
     var n = open.filter(function (r) { return r.cb.checked; }).length;
-    goBtn.textContent = 'Push to SAP (' + n + ')';
+    var other = rows.filter(function (r) { return !r.done && r.cb.checked && pageRows().indexOf(r) === -1; }).length;
+    pageInfo.textContent = 'Page ' + (page + 1) + ' of ' + tp + ' \u00b7 ' + rows.length + ' records' + (other ? ' \u00b7 ' + other + ' ticked on other pages' : '');
+    goBtn.textContent = 'Push to SAP (' + n + ' on this page)';
     goBtn.disabled = running || n === 0;
     goBtn.style.opacity = goBtn.disabled ? '.5' : '1';
     allBox.checked = open.length > 0 && n === open.length;
   }
+  function badgeText(e) {
+    var c = e.sapPushCount || 0;
+    return c > 0 ? 'Already pushed ' + c + '\u00d7 \u00b7 last ' + (e.sapLastPushedAt || '') : '';
+  }
+  function updateBadge(r) {
+    var t = badgeText(r.e);
+    r.badge.textContent = t; r.badge.style.display = t ? 'inline-block' : 'none';
+  }
   function render() {
     listBox.innerHTML = ''; rows = [];
-    if (!entries.length) { listBox.appendChild(el('div', 'padding:16px;text-align:center;color:#5f5a76;', 'No pending records.')); updateCount(); return; }
-    entries.forEach(function (e) {
+    if (!entries.length) { listBox.appendChild(el('div', 'padding:16px;text-align:center;color:#5f5a76;', 'No pending records.')); pageInfo.textContent = ''; updateCount(); return; }
+    entries.forEach(function (e, idx) {
       var line = el('label', 'display:flex;gap:8px;align-items:flex-start;padding:8px 14px;border-bottom:1px solid #f0edfa;cursor:pointer;');
       var cb = document.createElement('input'); cb.type = 'checkbox'; cb.style.marginTop = '3px';
       cb.onchange = updateCount;
       var txt = el('div', 'flex:1;min-width:0;');
-      txt.appendChild(el('div', 'font-weight:700;', (e.material || '(no material)') + '  × ' + (e.quantity == null ? '' : e.quantity) + ' ' + (e.uom || '')));
+      txt.appendChild(el('div', 'font-weight:700;', (idx + 1) + '. ' + (e.material || '(no material)') + '  \u00d7 ' + (e.quantity == null ? '' : e.quantity) + ' ' + (e.uom || '')));
       txt.appendChild(el('div', 'font-size:12px;color:#5f5a76;', e.description || ''));
+      txt.appendChild(el('div', 'font-size:11px;color:#8a85a3;', (e.date || '') + (e.claimBy ? ' \u00b7 ' + e.claimBy : '')));
+      var badge = el('div', 'display:none;margin-top:3px;padding:1px 7px;border-radius:9px;background:#fff1cc;color:#8a5a00;font-size:11px;font-weight:700;', '');
+      txt.appendChild(badge);
       var st = el('div', 'font-size:12px;font-weight:700;margin-top:2px;', '');
       txt.appendChild(st);
       line.appendChild(cb); line.appendChild(txt); listBox.appendChild(line);
-      rows.push({ e: e, cb: cb, st: st });
+      var row = { e: e, cb: cb, st: st, line: line, badge: badge };
+      rows.push(row); updateBadge(row);
     });
-    updateCount();
+    applyPage();
   }
   function mark(r, ok, msg) { r.st.textContent = (ok ? '✓ ' : '✗ ') + msg; r.st.style.color = ok ? '#1d6b47' : '#b3261e'; }
 
-  allBox.onchange = function () { rows.forEach(function (r) { if (!r.done) r.cb.checked = allBox.checked; }); updateCount(); };
+  allBox.onchange = function () { pageRows().forEach(function (r) { if (!r.done) r.cb.checked = allBox.checked; }); updateCount(); };
+  prevBtn.onclick = function () { page--; applyPage(); };
+  nextBtn.onclick = function () { page++; applyPage(); };
+  sizeSel.onchange = function () { pageSize = Number(sizeSel.value); page = 0; applyPage(); };
 
   async function refresh() {
     say('Loading pending records...');
-    try { entries = await loadPending(); finished = false; render(); say(entries.length + ' pending record(s).'); }
+    try { entries = await loadPending(); finished = false; page = 0; render(); say(entries.length + ' pending record(s).'); }
     catch (err) { entries = []; render(); say('Could not load: ' + err.message, true); }
   }
   refreshBtn.onclick = refresh;
@@ -292,7 +341,14 @@
     if (running) return;
     running = true; updateCount();
     skipBox.style.display = 'none'; skipBox.innerHTML = '';
-    var chosen = rows.filter(function (r) { return r.cb.checked && !r.done; });
+    var chosen = pageRows().filter(function (r) { return r.cb.checked && !r.done; });
+    var again = chosen.filter(function (r) { return (r.e.sapPushCount || 0) > 0; });
+    if (again.length) {
+      var msg = 'These records were ALREADY pushed to SAP:\n\n' + again.map(function (r) {
+        return '\u2022 ' + r.e.material + ' \u00d7 ' + r.e.quantity + ' ' + (r.e.uom || '') + ' \u2013 pushed ' + r.e.sapPushCount + '\u00d7, last ' + r.e.sapLastPushedAt;
+      }).join('\n') + '\n\nPush them again?';
+      if (!window.confirm(msg)) { say('Cancelled - nothing was pushed.'); running = false; updateCount(); return; }
+    }
     var okCount = 0, failed = [], lastWasTick = false, stop = false;
 
     // Group records of the same material: SAP gets ONE line per material with the summed quantity.
@@ -352,10 +408,24 @@
         else { fail(v.r, 'Added, but quantity NOT set - type ' + total + ' ' + f.sapUom + ' in SAP yourself'); }
       });
     }
+    // Save push history for everything that reached SAP in this run.
+    var pushedRows = chosen.filter(function (r) { return r.done; });
+    var historyNote = '';
+    if (pushedRows.length) {
+      var saved = await recordPushes(pushedRows.map(function (r) { return r.e.id; }));
+      if (saved) {
+        saved.forEach(function (x) {
+          pushedRows.forEach(function (r) { if (Number(r.e.id) === Number(x.id)) { r.e.sapPushCount = x.sapPushCount; r.e.sapLastPushedAt = x.sapLastPushedAt; updateBadge(r); } });
+        });
+      } else {
+        historyNote = ' (push history could not be saved)';
+        failed.push('Push history was NOT saved for the records above - the next person will not see a warning.');
+      }
+    }
     // A skipped last item leaves the dialog open with nothing new ticked: close it.
     var leftOpen = getDlg();
     if (leftOpen && !lastWasTick) clickButton(leftOpen, 'cancel');
-    var summary = okCount + ' added to SAP, ' + failed.length + ' need attention.';
+    var summary = okCount + ' added to SAP, ' + failed.length + ' need attention.' + historyNote;
     if (failed.length) {
       skipBox.style.display = 'block';
       skipBox.innerHTML = '';
