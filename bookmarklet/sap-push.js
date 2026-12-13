@@ -157,13 +157,14 @@
     return String(again.value).trim() === String(qty);
   }
 
-  async function searchAndTick(e) {
+  // Searches SAP for `material` and returns the exact Product ID match and its unit.
+  async function findProduct(material) {
     var dlg = getDlg();
     if (!dlg) return { ok: false, msg: 'Dialog closed' };
     var input = dlg.querySelector('input.sapMSFI, input[type=search]');
     setVal(input, '');
     await sleep(100);
-    setVal(input, e.material);
+    setVal(input, material);
     await sleep(100);
     pressEnter(input);
     var t0 = Date.now(), clicked = false, match = null, seen = [];
@@ -173,33 +174,31 @@
       if (!dlg) return { ok: false, msg: 'Dialog closed' };
       var items = results(dlg);
       seen = items.map(function (x) { return x.id; });
-      match = items.filter(function (x) { return norm(x.id) === norm(e.material); })[0];
+      match = items.filter(function (x) { return norm(x.id) === norm(material); })[0];
       if (match) break;
       if (!clicked && Date.now() - t0 > 2500) { clickSearchIcon(dlg); clicked = true; }
     }
     if (!match) {
       return { ok: false, msg: seen.length ? 'No exact match (SAP showed ' + seen.slice(0, 3).join(', ') + ')' : 'Not found in SAP' };
     }
+    if (!match.uom) return { ok: false, msg: 'Skipped - could not read the unit SAP shows for this product' };
+    return { ok: true, match: match, sapUom: match.uom };
+  }
+
+  // One record's quantity expressed in SAP's unit (same unit = as recorded; otherwise via numerators).
+  function convertQty(e, sapU) {
     var want = String(e.uom || '').trim().toUpperCase();
-    var sapU = match.uom;
-    if (!sapU) return { ok: false, skip: true, msg: 'Skipped - could not read SAP unit (record says ' + (want || '?') + ')' };
-    // Quantity in SAP's unit: same unit = as recorded; different unit = convert with the master list numerators.
-    var qty = Number(e.quantity), sapQty = qty, note = '';
-    if (want && want !== sapU) {
-      var nums = e.numerators || {}, a = nums[want], b = nums[sapU];
-      if (!a || !b) return { ok: false, skip: true, msg: 'Skipped - record is ' + want + ', SAP is ' + sapU + ', and the numerator for ' + (!a ? want : sapU) + ' is missing in the master list' };
-      sapQty = qty * a / b;
-      if (!isFinite(sapQty) || sapQty <= 0 || Math.abs(sapQty - Math.round(sapQty)) > 1e-9) {
-        return { ok: false, skip: true, msg: 'Skipped - ' + qty + ' ' + want + ' = ' + (Math.round(sapQty * 1e6) / 1e6) + ' ' + sapU + ' (not a whole number)' };
-      }
-      sapQty = Math.round(sapQty);
-      note = ' (' + qty + ' ' + want + ' \u2192 ' + sapQty + ' ' + sapU + ')';
-    } else if (!isFinite(sapQty) || sapQty <= 0) {
-      return { ok: false, skip: true, msg: 'Skipped - invalid quantity' };
+    var qty = Number(e.quantity);
+    if (!isFinite(qty) || qty <= 0) return { ok: false, msg: 'Skipped - invalid quantity' };
+    if (!want || want === sapU) return { ok: true, qty: qty, text: qty + ' ' + sapU };
+    var nums = e.numerators || {}, a = nums[want], b = nums[sapU];
+    if (!a || !b) return { ok: false, msg: 'Skipped - record is ' + want + ', SAP is ' + sapU + ', and the numerator for ' + (!a ? want : sapU) + ' is missing in the master list' };
+    var conv = qty * a / b;
+    if (!isFinite(conv) || conv <= 0 || Math.abs(conv - Math.round(conv)) > 1e-9) {
+      return { ok: false, msg: 'Skipped - ' + qty + ' ' + want + ' = ' + (Math.round(conv * 1e6) / 1e6) + ' ' + sapU + ' (not a whole number)' };
     }
-    await sleep(300);
-    var ok = await tick(match.li);
-    return ok ? { ok: true, msg: 'Added' + note, qty: sapQty, sapUom: sapU, note: note } : { ok: false, msg: 'Found, but could not tick the box' };
+    conv = Math.round(conv);
+    return { ok: true, qty: conv, text: qty + ' ' + want + (want === sapU ? '' : ' \u2192 ' + conv + ' ' + sapU) };
   }
 
   // ---------- App data ----------
@@ -293,37 +292,65 @@
     if (running) return;
     running = true; updateCount();
     skipBox.style.display = 'none'; skipBox.innerHTML = '';
-    var chosen = rows.filter(function (r) { return r.cb.checked; });
-    var seenMat = {}, okCount = 0, failed = [], lastWasTick = false, stop = false;
-    for (var i = 0; i < chosen.length && !stop; i++) {
-      var r = chosen[i], mat = norm(r.e.material);
-      r.st.textContent = ''; 
-      if (!mat) { mark(r, false, 'No material number'); failed.push(r.e.material + ' - no material number'); continue; }
-      if (seenMat[mat]) { mark(r, true, 'Same material already added'); r.done = true; continue; }
-      say('(' + (i + 1) + '/' + chosen.length + ') Opening product list...');
+    var chosen = rows.filter(function (r) { return r.cb.checked && !r.done; });
+    var okCount = 0, failed = [], lastWasTick = false, stop = false;
+
+    // Group records of the same material: SAP gets ONE line per material with the summed quantity.
+    var groups = [], byMat = {};
+    chosen.forEach(function (r) {
+      var mat = norm(r.e.material);
+      if (!mat) { mark(r, false, 'No material number'); failed.push((r.e.material || '(blank)') + ' - no material number'); return; }
+      r.st.textContent = '';
+      if (!byMat[mat]) { byMat[mat] = { mat: mat, material: r.e.material, rows: [] }; groups.push(byMat[mat]); }
+      byMat[mat].rows.push(r);
+    });
+    function fail(r, msg) { mark(r, false, msg); failed.push(r.e.material + ' ' + (r.e.quantity == null ? '' : r.e.quantity) + ' ' + (r.e.uom || '') + ' (' + (r.e.description || '') + ') - ' + msg); }
+
+    for (var gi = 0; gi < groups.length && !stop; gi++) {
+      var g = groups[gi], tag = '(' + (gi + 1) + '/' + groups.length + ') ';
+      say(tag + 'Opening product list...');
       if (!(await openDialog())) {
-        mark(r, false, 'Could not open "Select Products" - open the transfer first');
-        failed.push(r.e.material + ' - product list not open');
+        g.rows.forEach(function (r) { fail(r, 'Could not open "Select Products" - open the transfer first'); });
         stop = true; break;
       }
-      say('(' + (i + 1) + '/' + chosen.length + ') Searching ' + r.e.material + '...');
-      r.st.textContent = 'Searching...'; r.st.style.color = '#5f5a76';
-      var res;
-      try { res = await searchAndTick(r.e); } catch (err) { res = { ok: false, msg: 'Error: ' + err.message }; }
-      mark(r, res.ok, res.msg);
-      if (!res.ok) { failed.push(r.e.material + ' (' + (r.e.description || '') + ') - ' + res.msg); lastWasTick = false; if (res.msg === 'Dialog closed') stop = true; continue; }
-      seenMat[mat] = 1; okCount++; lastWasTick = true; r.done = true;
+      say(tag + 'Searching ' + g.material + (g.rows.length > 1 ? ' (' + g.rows.length + ' records)' : '') + '...');
+      g.rows.forEach(function (r) { r.st.textContent = 'Searching...'; r.st.style.color = '#5f5a76'; });
+      var f;
+      try { f = await findProduct(g.material); } catch (err) { f = { ok: false, msg: 'Error: ' + err.message }; }
+      if (!f.ok) {
+        g.rows.forEach(function (r) { fail(r, f.msg); });
+        lastWasTick = false;
+        if (f.msg === 'Dialog closed') stop = true;
+        continue;
+      }
+      // Convert each record to SAP's unit; records that cannot be converted are skipped on their own.
+      var valid = [], total = 0;
+      g.rows.forEach(function (r) {
+        var c = convertQty(r.e, f.sapUom);
+        if (c.ok) { valid.push({ r: r, c: c }); total += c.qty; } else { fail(r, c.msg); }
+      });
+      if (!valid.length) { lastWasTick = false; continue; }
+      await sleep(300);
+      if (!(await tick(f.match.li))) {
+        valid.forEach(function (v) { fail(v.r, 'Found, but could not tick the box'); });
+        lastWasTick = false; continue;
+      }
+      lastWasTick = true;
       var dlg2 = getDlg();
-      if (!dlg2 || !clickSelectButton(dlg2)) { mark(r, false, 'Ticked, but Select button not found - press it yourself'); stop = true; break; }
+      if (!dlg2 || !clickSelectButton(dlg2)) {
+        valid.forEach(function (v) { fail(v.r, 'Ticked, but Select button not found - press it yourself'); });
+        stop = true; break;
+      }
       await waitFor(function () { return !getDlg(); }, 6000);
       await sleep(700);
       var qOk = false;
-      try { qOk = await setQuantity(r.e.material, res.qty); } catch (err2) { qOk = false; }
-      if (qOk) { mark(r, true, 'Added, qty ' + res.qty + ' ' + res.sapUom + (res.note || '')); }
-      else {
-        mark(r, false, 'Added, but quantity NOT set - type ' + res.qty + ' ' + res.sapUom + ' in SAP yourself');
-        failed.push(r.e.material + ' (' + (r.e.description || '') + ') - added, but set quantity ' + res.qty + ' ' + res.sapUom + ' manually');
-      }
+      try { qOk = await setQuantity(g.material, total); } catch (err2) { qOk = false; }
+      var sumText = valid.length > 1 ? valid.map(function (v) { return v.c.text; }).join(' + ') + ' = ' + total + ' ' + f.sapUom : valid[0].c.text;
+      valid.forEach(function (v) {
+        v.r.done = true; okCount++;
+        if (qOk) { mark(v.r, true, valid.length > 1 ? 'Added in total ' + total + ' ' + f.sapUom + ' (' + sumText + ')' : 'Added, qty ' + total + ' ' + f.sapUom + (v.c.text !== total + ' ' + f.sapUom ? ' (' + v.c.text + ')' : '')); }
+        else { fail(v.r, 'Added, but quantity NOT set - type ' + total + ' ' + f.sapUom + ' in SAP yourself'); }
+      });
     }
     // A skipped last item leaves the dialog open with nothing new ticked: close it.
     var leftOpen = getDlg();
